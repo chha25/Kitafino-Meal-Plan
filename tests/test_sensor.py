@@ -4,8 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import runpy
+import sys
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
+from custom_components import speiseplan
 from custom_components.speiseplan import PLATFORMS
 from custom_components.speiseplan import async_setup_entry as async_setup_integration_entry
 from custom_components.speiseplan.const import (
@@ -283,6 +292,110 @@ def test_sensor_setup_uses_coordinator_from_hass_data() -> None:
     )
 
 
+@pytest.mark.parametrize("child_slug", [None, "lena"])
+def test_current_week_images_follow_the_meal_sensors(
+    monkeypatch: pytest.MonkeyPatch, child_slug: str | None
+) -> None:
+    class FakeImageEntity:
+        def __init__(self, hass: Any) -> None:
+            self.hass = hass
+            self.on_remove: list[Any] = []
+            self.state_writes = 0
+
+        @property
+        def image_last_updated(self) -> datetime | None:
+            return getattr(self, "_attr_image_last_updated", None)
+
+        async def async_added_to_hass(self) -> None:
+            pass
+
+        def async_on_remove(self, callback: Any) -> None:
+            self.on_remove.append(callback)
+
+        def async_write_ha_state(self) -> None:
+            self.state_writes += 1
+
+    def meal_entry(meal_text: str) -> MealEntry:
+        entry = _entry("monday", meal_text)
+        if child_slug is None:
+            return entry
+        return replace(entry, child_key=child_slug, shared_source=False)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "homeassistant.components.image",
+        SimpleNamespace(ImageEntity=FakeImageEntity),
+    )
+    setup_images = runpy.run_module("custom_components.speiseplan.image")["async_setup_entry"]
+    first_meal = "Cevapcici (Geflügel) mit Gurkendip und Fladenbrot (Dessert: Obst)"
+    coordinator = FakeCoordinator(_snapshot(meal_entry(first_meal)), child_slug=child_slug)
+    hass = SimpleNamespace(
+        data={DOMAIN: {FakeEntry.entry_id: {COORDINATOR_KEY: coordinator}}},
+        async_add_executor_job=asyncio.to_thread,
+    )
+    sensors: list[Any] = []
+    images: list[Any] = []
+    image_directory = Path(speiseplan.__file__).parent / "meal_pictures" / "Bilder"
+
+    async def exercise_platforms() -> None:
+        assert await speiseplan.async_setup(hass, {}) is True
+        await async_setup_entry(hass, FakeEntry(), sensors.extend)
+        await setup_images(hass, FakeEntry(), images.extend)
+        source = child_slug or "shared"
+        assert [image.entity_id for image in images] == [
+            f"image.speiseplan_{source}_current_{weekday}" for weekday in WEEKDAYS
+        ]
+        assert sensors[1].entity_id == f"sensor.speiseplan_{source}_current_monday"
+        monday, tuesday = images[:2]
+        await monday.async_added_to_hass()
+        await tuesday.async_added_to_hass()
+
+        assert monday.available is True
+        assert await monday.async_image() == (
+            image_directory / "12-geflugel-cevapcici.jpg"
+        ).read_bytes()
+        assert sensors[1].native_value == first_meal
+        assert tuesday.available is False
+        assert await tuesday.async_image() is None
+        initial_updated_at = monday.image_last_updated
+        assert initial_updated_at is not None
+
+        coordinator.replace_snapshot(_snapshot(meal_entry(first_meal)))
+        assert monday.state_writes == 0
+        assert monday.image_last_updated == initial_updated_at
+
+        coordinator.replace_snapshot(
+            _snapshot(meal_entry("Köttbullar (Rind) mit Soße und Nudeln oder"))
+        )
+        assert monday.state_writes == 1
+        assert monday.image_last_updated != initial_updated_at
+        assert await monday.async_image() == (
+            image_directory / "07-kottbullar-rind-mit-soe-und-nudeln.jpg"
+        ).read_bytes()
+
+        unknown = "Köttbullar (Rind) mit Soße und Kartoffeln"
+        coordinator.replace_snapshot(
+            _snapshot(
+                replace(meal_entry(first_meal), week_kind="next"),
+                replace(meal_entry(first_meal), child_key="other_child", shared_source=False),
+                meal_entry(unknown),
+            )
+        )
+        assert monday.state_writes == 2
+        assert monday.available is False
+        assert monday.image_last_updated is None
+        assert await monday.async_image() is None
+        assert sensors[1].native_value == unknown
+
+        for remove in monday.on_remove + tuesday.on_remove:
+            remove()
+        coordinator.replace_snapshot(_snapshot(meal_entry(first_meal)))
+        assert monday.state_writes == 2
+        assert not coordinator.listeners
+
+    _run(exercise_platforms())
+
+
 def test_meal_and_health_entities_write_state_for_fresh_and_failure_snapshots() -> None:
     coordinator = FakeCoordinator(_snapshot(_entry("monday", "Pasta")))
     sensors = [
@@ -324,8 +437,8 @@ def test_integration_setup_forwards_sensor_platform() -> None:
     result = _run(async_setup_integration_entry(hass, entry))
 
     assert result is True
-    assert PLATFORMS == ("sensor",)
-    assert hass.config_entries.forwarded == [(entry, ("sensor",))]
+    assert PLATFORMS == ("sensor", "image")
+    assert hass.config_entries.forwarded == [(entry, ("sensor", "image"))]
 
 
 def test_health_sensor_reports_snapshot_health_and_freshness_attributes() -> None:

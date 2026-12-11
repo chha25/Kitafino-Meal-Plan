@@ -74,9 +74,9 @@ def test_release_metadata_is_consistent() -> None:
     readme_lower = readme.lower()
     changelog = (ROOT / "CHANGELOG.md").read_text()
 
-    assert version == "1.2.0"
+    assert version == "1.3.0"
     assert hacs["version"] == version
-    assert f"Version `{version}` is prepared" in readme
+    assert f"Version `{version}` provides" in readme
     unreleased_match = re.search(
         r"^## \[Unreleased\]\s*(?P<body>.*?)(?=^## \[)",
         changelog,
@@ -90,8 +90,8 @@ def test_release_metadata_is_consistent() -> None:
         changelog,
         re.MULTILINE,
     )
-    assert release_order == ["1.2.0", "1.1.1", "1.1.0", "1.0.0"]
-    assert f"## [{version}] - 2026-10-10" in changelog
+    assert release_order == ["1.3.0", "1.2.0", "1.1.1", "1.1.0", "1.0.0"]
+    assert f"## [{version}] - 2026-12-11" in changelog
 
     historical_requirements = {
         "1.1.1": ("Successful partial refreshes",),

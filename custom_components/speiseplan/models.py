@@ -280,6 +280,20 @@ class MealPlanSnapshot:
         _validate_bool(self.shared_source, "shared_source")
         _validate_optional_str(self.parser_version, "parser_version")
 
+    def current_meal(self, weekday: str, *, child_slug: str | None) -> MealEntry | None:
+        """Return the owner's current-week meal for the given weekday."""
+        owner = child_slug if child_slug is not None else "shared"
+        shared_source = child_slug is None
+        for entry in self.entries:
+            if (
+                entry.week_kind == "current"
+                and entry.weekday == weekday
+                and entry.child_key == owner
+                and entry.shared_source == shared_source
+            ):
+                return entry
+        return None
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize snapshot data for storage, diagnostics, sensors, and MQTT."""
         return {

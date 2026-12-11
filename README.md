@@ -4,12 +4,13 @@ Kitafino Meal Plan is a Home Assistant custom integration for showing Kitafino m
 
 ## Status
 
-Version `1.2.0` is prepared as the next stable HACS release. It provides:
+Version `1.3.0` provides:
 
 - HACS custom repository installation
 - Home Assistant minimum version `2026.6.4`
 - Initial Home Assistant UI credential setup
 - One independently authenticated config entry and entity set per child
+- Native weekday image entities with 57 bundled meal photos and a dashboard example
 - Reliable scheduled refresh at the configured Home Assistant local time
 - Immediate native entity updates after scheduled and manual refreshes
 - Rate-limited, privacy-safe success logging for operational visibility
@@ -57,6 +58,35 @@ Meal sensor attributes are stable and non-secret:
 The health sensor state is one of the integration health values such as `ok`, `stale`, `login_failed`, `network_error`, `parse_error`, or `unknown_error`. Health attributes include `last_successful_update`, `last_error`, `configured_child_count`, `shared_source`, `parser_version`, and `fetched_at`.
 
 Entity states, attributes, diagnostics, and examples must not contain Kitafino credentials, cookies, raw HTML, raw request/response bodies, or account identifiers.
+
+## Meal Pictures in a Dashboard
+
+Each weekday has a companion image entity named `image.speiseplan_{slug}_current_{weekday}`. For a legacy entry, use `shared` in place of `{slug}`. Home Assistant's image proxy serves the JPG with a rotating access token. The files are installed with the integration. The catalog is in [`Gerichte.csv`](custom_components/speiseplan/meal_pictures/Gerichte.csv), where `Varianten` lists alternate menu names separated by `|`. [Home Assistant image entities](https://contributors.home-assistant.io/core/entities/image/#fetching-and-caching)
+
+After installing this version and restarting Home Assistant, add a Markdown card to your dashboard and paste the YAML below. Replace `kind_1` with your child slug or use `shared` for a legacy entry. [Home Assistant Markdown card documentation](https://www.home-assistant.io/dashboards/markdown/)
+
+```yaml
+type: markdown
+title: Speiseplan
+content: |
+  {% set slug = 'kind_1' %}
+  {% set weekdays = {'monday': 'Montag', 'tuesday': 'Dienstag', 'wednesday': 'Mittwoch',
+                     'thursday': 'Donnerstag', 'friday': 'Freitag'} %}
+  <table role="presentation">
+  {% for weekday, name in weekdays.items() -%}
+    {% set suffix = 'speiseplan_' ~ slug ~ '_current_' ~ weekday -%}
+    {% set entity = 'sensor.' ~ suffix -%}
+    {% set image_entity = 'image.' ~ suffix -%}
+    {% set picture = state_attr(image_entity, 'entity_picture') -%}
+    <tr>
+      <td><strong>{{ name }}</strong><br>
+        {{ states(entity) | e if has_value(entity) else 'Kein Menü verfügbar' }}
+      </td>
+      <td>{% if picture and has_value(image_entity) and has_value(entity) %}<img src="{{ picture | e }}&amp;v={{ states(image_entity) | urlencode }}" width="144" alt="">{% endif %}</td>
+    </tr>
+  {% endfor -%}
+  </table>
+```
 
 ## Optional MQTT Publishing
 

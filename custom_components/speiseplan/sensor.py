@@ -129,6 +129,7 @@ class SpeiseplanSharedCurrentMealSensor(
     def __init__(self, *, coordinator: Any, weekday: str) -> None:
         """Create a sensor for one shared current-week weekday."""
         self.coordinator = coordinator
+        self.child_slug: str | None = None
         self.weekday = weekday
         self._attr_entity_id = SHARED_CURRENT_ENTITY_ID_TEMPLATE.format(
             weekday=weekday,
@@ -211,10 +212,7 @@ class SpeiseplanSharedCurrentMealSensor(
         snapshot = self._snapshot
         if snapshot is None:
             return None
-        for entry in snapshot.entries:
-            if entry.is_shared_current and entry.weekday == self.weekday:
-                return entry
-        return None
+        return snapshot.current_meal(self.weekday, child_slug=self.child_slug)
 
 
 class SpeiseplanChildCurrentMealSensor(SpeiseplanSharedCurrentMealSensor):
@@ -241,21 +239,6 @@ class SpeiseplanChildCurrentMealSensor(SpeiseplanSharedCurrentMealSensor):
                 "shared_source": False,
             }
         return attributes
-
-    @property
-    def _entry(self) -> MealEntry | None:
-        snapshot = self._snapshot
-        if snapshot is None:
-            return None
-        for entry in snapshot.entries:
-            if (
-                not entry.shared_source
-                and entry.child_key == self.child_slug
-                and entry.week_kind == "current"
-                and entry.weekday == self.weekday
-            ):
-                return entry
-        return None
 
 
 def build_shared_current_meal_sensors(

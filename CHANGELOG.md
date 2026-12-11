@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-11
+
+### Added
+
+- Native Current Week image entities for child and legacy shared entries, using Home Assistant's image proxy.
+- 57 meal photos bundled with the integration and a dashboard example that shows the meal text alongside its photo when available.
+
 ## [1.2.0] - 2026-10-10
 
 ### Added
@@ -73,7 +80,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Diagnostics, MQTT payloads, fixtures, and repository examples exclude raw HTML, account identifiers, and sensitive HTTP data.
 - Local investigation material under `.private/` is excluded from version control.
 
-[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.0
 [1.2.0]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.2.0
 [1.1.1]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.1.1
 [1.1.0]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.1.0

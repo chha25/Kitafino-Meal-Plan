@@ -23,14 +23,21 @@ from .const import (
 from .coordinator import SpeiseplanDataUpdateCoordinator
 from .kitafino.client import KitafinoClient, KitafinoTransport
 from .kitafino.parser import KitafinoParser
+from .meal_images import DATA_MEAL_PICTURES, load_meal_pictures
 from .models import Child
 from .mqtt import async_schedule_publish_if_enabled
 from .services import COORDINATOR_KEY, async_setup_services
 from .storage import SnapshotStore
 
-PLATFORMS: tuple[str, ...] = ("sensor",)
+PLATFORMS: tuple[str, ...] = ("sensor", "image")
 SCHEDULE_UNSUB_KEY = "schedule_unsub"
 OPTIONS_UNSUB_KEY = "options_unsub"
+
+
+async def async_setup(hass: Any, config: dict[str, Any]) -> bool:
+    """Load the bundled meal picture catalog once for all config entries."""
+    hass.data[DATA_MEAL_PICTURES] = await hass.async_add_executor_job(load_meal_pictures)
+    return True
 
 
 async def async_setup_entry(
