@@ -373,6 +373,38 @@ def test_production_parser_requires_selected_marker_on_button() -> None:
         _parse(source)
 
 
+@pytest.mark.parametrize("week_end", ["", "</body>"])
+def test_production_parser_rejects_truncated_weeks_with_unordered_days(
+    week_end: str,
+) -> None:
+    source = """
+    <body><div class="wochen_wrapper"><div class="order_woche_wrapper">
+      <div class="order_table">
+        <div class="order_info_wrapper"><strong class="left">Monday</strong></div>
+        <div class="order_button_wrapper"><button>Soup</button></div>
+      </div>
+    """ + week_end
+
+    with pytest.raises(KitafinoParseError):
+        _parse(source)
+
+
+def test_production_parser_does_not_treat_info_buttons_as_order_choices() -> None:
+    source = """
+    <div class="wochen_wrapper"><div class="order_woche_wrapper">
+      <div class="order_table">
+        <div class="order_info_wrapper"><strong class="left">Monday</strong></div>
+        <div class="order_button_wrapper">
+          Archived meal <span class="info_order_button"><button>Info</button></span>
+        </div>
+      </div>
+    </div></div>
+    """
+
+    with pytest.raises(KitafinoParseError):
+        _parse(source)
+
+
 def test_production_parser_rejects_multiple_weekday_headers() -> None:
     source = """
     <div class="wochen_wrapper"><div class="order_woche_wrapper">

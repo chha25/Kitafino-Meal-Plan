@@ -4,7 +4,7 @@ Kitafino Meal Plan is a Home Assistant custom integration for showing Kitafino m
 
 ## Status
 
-Version `1.3.0` provides:
+Version `1.3.1` provides:
 
 - HACS custom repository installation
 - Home Assistant minimum version `2026.6.4`
@@ -41,7 +41,7 @@ Legacy shared entries retain:
 - `sensor.speiseplan_health`
 - `sensor.speiseplan_shared_current_{weekday}` where `{weekday}` is `monday`, `tuesday`, `wednesday`, `thursday`, or `friday`
 
-Meal sensor state is the sanitized meal text for that weekday. After a successful refresh, the integration keeps previously known meals that the latest response omitted when they belong to the same child or legacy shared source and the same ISO week. These retained meals remain available with `stale: true`; weekdays that were present in the latest response use the fresh value with `stale: false`. A weekday remains unavailable when no valid meal has ever been observed for it, and meals are never carried across ISO weeks, years, or owners.
+Meal sensor state is the sanitized meal text for that weekday. Home Assistant stores the latest successful plan per integration entry so it can be restored after a restart. After a successful refresh, previously known meals remain available with `stale: true` only for past days in the current ISO week that Kitafino omitted. A day shown without an order, or a missing order for today or a future day, becomes unavailable. Meals confirmed by the latest response have `stale: false`.
 
 Meal sensor attributes are stable and non-secret:
 

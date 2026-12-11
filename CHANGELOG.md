@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-11
+
+### Fixed
+
+- Restore previously loaded meals for omitted past days in the current week after a Home Assistant restart.
+- Clear canceled meals and their pictures after a successful refresh, including when the last order is canceled.
+
 ## [1.3.0] - 2026-12-11
 
 ### Added
@@ -80,7 +87,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Diagnostics, MQTT payloads, fixtures, and repository examples exclude raw HTML, account identifiers, and sensitive HTTP data.
 - Local investigation material under `.private/` is excluded from version control.
 
-[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.1...HEAD
+[1.3.1]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.1
 [1.3.0]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.0
 [1.2.0]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.2.0
 [1.1.1]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.1.1

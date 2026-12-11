@@ -13,6 +13,7 @@ import pytest
 from custom_components.speiseplan.const import (
     CONF_CHILD_SLUG,
     CONF_PASSWORD,
+    CONF_SOURCE_REVISION,
     CONF_USERNAME,
     DEFAULT_TITLE,
     OPTION_CHILDREN,
@@ -74,7 +75,7 @@ def test_release_metadata_is_consistent() -> None:
     readme_lower = readme.lower()
     changelog = (ROOT / "CHANGELOG.md").read_text()
 
-    assert version == "1.3.0"
+    assert version == "1.3.1"
     assert hacs["version"] == version
     assert f"Version `{version}` provides" in readme
     unreleased_match = re.search(
@@ -90,7 +91,7 @@ def test_release_metadata_is_consistent() -> None:
         changelog,
         re.MULTILINE,
     )
-    assert release_order == ["1.3.0", "1.2.0", "1.1.1", "1.1.0", "1.0.0"]
+    assert release_order == ["1.3.1", "1.3.0", "1.2.0", "1.1.1", "1.1.0", "1.0.0"]
     assert f"## [{version}] - 2026-12-11" in changelog
 
     historical_requirements = {
@@ -375,6 +376,7 @@ def test_successful_credential_update_preserves_existing_non_option_data() -> No
                 CONF_USERNAME: "old@example.test",
                 CONF_PASSWORD: "old-secret",
                 CONF_CHILD_SLUG: "lena",
+                CONF_SOURCE_REVISION: "previous-source",
                 "future_setup_key": "preserve-me",
                 OPTION_CHILDREN: [{"name": "Kind", "slug": "kind"}],
                 OPTION_UPDATE_TIME: "06:00",
@@ -390,10 +392,13 @@ def test_successful_credential_update_preserves_existing_non_option_data() -> No
         CONF_USERNAME: "new@example.test",
         CONF_PASSWORD: "new-secret",
     }
+    source_revision = result.entry_data[CONF_SOURCE_REVISION]
+    assert source_revision and source_revision != "previous-source"
     assert result.entry_data == {
         CONF_USERNAME: "new@example.test",
         CONF_PASSWORD: "new-secret",
         CONF_CHILD_SLUG: "lena",
+        CONF_SOURCE_REVISION: source_revision,
         "future_setup_key": "preserve-me",
     }
     assert OPTION_CHILDREN not in result.entry_data

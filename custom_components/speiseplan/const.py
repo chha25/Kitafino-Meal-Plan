@@ -6,6 +6,7 @@ DEFAULT_TITLE = "Kitafino Meal Plan"
 CONF_USERNAME = "username"
 CONF_PASSWORD = "password"
 CONF_CHILD_SLUG = "child_slug"
+CONF_SOURCE_REVISION = "source_revision"
 
 OPTION_CHILDREN = "children"
 OPTION_CHILDREN_TEXT = "children_text"

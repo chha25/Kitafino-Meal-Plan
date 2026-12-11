@@ -26,6 +26,14 @@ WEEKDAY_ALIASES = {
 }
 
 
+@dataclass(frozen=True)
+class ParsedMealPlan:
+    """Selected meals and weekdays the page explicitly shows without an order."""
+
+    entries: list[MealEntry]
+    unordered_weekdays: frozenset[str] = frozenset()
+
+
 @dataclass
 class _ParsedSection:
     """Internal parsed meal section."""
@@ -61,6 +69,7 @@ class _ProductionChoice:
 
     text_parts: list[str]
     selected: bool = False
+    has_order_button: bool = False
 
 
 @dataclass
@@ -70,6 +79,7 @@ class _ProductionDay:
     weekday_parts: list[str]
     selected_meals: list[str]
     weekday_headers: int = 0
+    has_order_button: bool = False
 
 
 @dataclass(frozen=True)
@@ -196,6 +206,11 @@ _SUPPRESSED_PRODUCTION_CLASSES = {
     "preis_info_zu_men",
     "price",
 }
+_PRODUCTION_WEEK_CLASSES = {"wochen_wrapper", "order_woche_wrapper"}
+_PRODUCTION_BOUNDARY_CLASSES = _PRODUCTION_WEEK_CLASSES | {
+    "order_button_wrapper",
+    "order_table",
+}
 
 
 class _KitafinoProductionHtmlParser(HTMLParser):
@@ -240,17 +255,17 @@ class _KitafinoProductionHtmlParser(HTMLParser):
             else:
                 self._current_choice = _ProductionChoice([])
 
-        if (
-            self._current_choice is not None
-            and tag == "button"
-            and "order_button_bestellt" in classes
-        ):
-            self._current_choice.selected = True
-
         inherited_suppression = parent.suppress if parent is not None else False
         suppress = inherited_suppression or _production_element_is_suppressed(
             tag, classes
         )
+        if self._current_choice is not None and tag == "button":
+            if "order_button_bestellt" in classes:
+                self._current_choice.selected = True
+                self._current_choice.has_order_button = True
+            elif not suppress:
+                self._current_choice.has_order_button = True
+
         weekday_capture = False
         if (
             self._current_day is not None
@@ -296,9 +311,7 @@ class _KitafinoProductionHtmlParser(HTMLParser):
             return
         skipped_frames = self._stack[matching_index + 1 :]
         if any(
-            "order_button_wrapper" in skipped.classes
-            or "order_table" in skipped.classes
-            for skipped in skipped_frames
+            skipped.classes & _PRODUCTION_BOUNDARY_CLASSES for skipped in skipped_frames
         ):
             self.structure_error = True
         del self._stack[matching_index + 1 :]
@@ -323,7 +336,11 @@ class _KitafinoProductionHtmlParser(HTMLParser):
     def close(self) -> None:
         """Reject incomplete production boundaries after parsing."""
         super().close()
-        if self._current_choice is not None or self._current_day is not None:
+        if (
+            self._current_choice is not None
+            or self._current_day is not None
+            or any(frame.classes & _PRODUCTION_WEEK_CLASSES for frame in self._stack)
+        ):
             self.structure_error = True
 
     def _inside_class(self, class_name: str) -> bool:
@@ -331,15 +348,18 @@ class _KitafinoProductionHtmlParser(HTMLParser):
 
     def _finalize_choice(self) -> None:
         choice = self._current_choice
-        if choice is None:
+        day = self._current_day
+        if choice is None or day is None:
             self.structure_error = True
             return
-        if choice.selected:
+        if choice.has_order_button:
             meal_text = _normalize_meal_text(" ".join(choice.text_parts))
-            if not meal_text or self._current_day is None:
+            if meal_text:
+                day.has_order_button = True
+                if choice.selected:
+                    day.selected_meals.append(meal_text)
+            elif choice.selected:
                 self.structure_error = True
-            else:
-                self._current_day.selected_meals.append(meal_text)
         self._current_choice = None
 
     def _finalize_day(self) -> None:
@@ -369,6 +389,26 @@ class KitafinoParser:
         shared_source: bool = True,
     ) -> list[MealEntry]:
         """Parse current-week meal entries from sanitized Kitafino source HTML."""
+        return self.parse_current_week_plan(
+            source_html,
+            fetched_at=fetched_at,
+            iso_year=iso_year,
+            iso_week=iso_week,
+            child_key=child_key,
+            shared_source=shared_source,
+        ).entries
+
+    def parse_current_week_plan(
+        self,
+        source_html: str,
+        *,
+        fetched_at: str,
+        iso_year: int,
+        iso_week: int,
+        child_key: str = "shared",
+        shared_source: bool = True,
+    ) -> ParsedMealPlan:
+        """Parse current-week orders and explicit days without an order."""
         production_parser = _KitafinoProductionHtmlParser()
         try:
             production_parser.feed(source_html)
@@ -379,7 +419,7 @@ class KitafinoParser:
         if production_parser.production_boundary_seen:
             if production_parser.structure_error:
                 raise KitafinoParseError()
-            return _production_entries(
+            return _production_plan(
                 production_parser.days,
                 fetched_at=fetched_at,
                 iso_year=iso_year,
@@ -425,7 +465,7 @@ class KitafinoParser:
         if not entries:
             raise KitafinoParseError()
 
-        return entries
+        return ParsedMealPlan(entries)
 
 
 def _attrs_to_dict(attrs: list[tuple[str, str | None]]) -> dict[str, str]:
@@ -464,7 +504,7 @@ def _production_element_is_suppressed(
     )
 
 
-def _production_entries(
+def _production_plan(
     days: list[_ProductionDay],
     *,
     fetched_at: str,
@@ -472,17 +512,21 @@ def _production_entries(
     iso_week: int,
     child_key: str,
     shared_source: bool,
-) -> list[MealEntry]:
-    """Build strict shared-current-week entries from production day buffers."""
+) -> ParsedMealPlan:
+    """Build current-week order state from the validated production day blocks."""
     entries: list[MealEntry] = []
     seen_weekdays: set[str] = set()
+    unordered_weekdays: set[str] = set()
     for day in days:
         weekday = _weekday_key(_normalize_text(" ".join(day.weekday_parts)))
-        if weekday is None or not day.selected_meals:
+        if weekday is None or not day.has_order_button:
             continue
-        if len(day.selected_meals) != 1 or weekday in seen_weekdays:
+        if weekday in seen_weekdays:
             raise KitafinoParseError()
         seen_weekdays.add(weekday)
+        if not day.selected_meals:
+            unordered_weekdays.add(weekday)
+            continue
         entries.append(
             MealEntry(
                 child_key=child_key,
@@ -497,6 +541,6 @@ def _production_entries(
                 shared_source=shared_source,
             )
         )
-    if not entries:
+    if not seen_weekdays:
         raise KitafinoParseError()
-    return entries
+    return ParsedMealPlan(entries, frozenset(unordered_weekdays))

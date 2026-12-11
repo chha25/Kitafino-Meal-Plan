@@ -5,12 +5,19 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 import custom_components.speiseplan as integration_module
-from custom_components.speiseplan import PLATFORMS, async_setup_entry, async_unload_entry
+import custom_components.speiseplan.storage as storage_module
+from custom_components.speiseplan import (
+    PLATFORMS,
+    async_remove_entry,
+    async_setup_entry,
+    async_unload_entry,
+)
 from custom_components.speiseplan.const import (
     CONF_CHILD_SLUG,
     CONF_PASSWORD,
@@ -139,13 +146,36 @@ async def successful_transport(
     request: KitafinoTransportRequest,
 ) -> KitafinoTransportResult:
     assert request.fetch_source is True
+    return _meal_plan_response(request, FIXTURE_HTML)
+
+
+def _meal_plan_response(
+    request: KitafinoTransportRequest, source: str
+) -> KitafinoTransportResult:
     return KitafinoTransportResult(
         login_status=200,
         login_url=request.login_url,
         login_text="ok",
         source_status=200,
         source_url=request.meal_plan_url,
-        source_text=FIXTURE_HTML,
+        source_text=source,
+    )
+
+
+def _production_plan(*days: tuple[str, str, bool]) -> str:
+    day_blocks = []
+    for weekday, meal, ordered in days:
+        button_class = ' class="order_button_bestellt"' if ordered else ""
+        day_blocks.append(
+            '<div class="order_table">'
+            f'<div class="order_info_wrapper"><strong class="left">{weekday}</strong></div>'
+            f'<div class="order_button_wrapper"><button{button_class}>{meal}</button></div>'
+            '</div>'
+        )
+    return (
+        '<div class="wochen_wrapper"><div class="order_woche_wrapper">'
+        + "".join(day_blocks)
+        + '</div></div>'
     )
 
 
@@ -446,7 +476,11 @@ def test_invalid_persisted_child_slug_cannot_create_colliding_entities(
     assert entry.entry_id not in hass.data[DOMAIN]
 
 
-def test_reauthentication_preserves_slug_and_entity_identities() -> None:
+def test_reauthentication_preserves_entities_and_discards_previous_accounts_meals(
+    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path
+) -> None:
+    now = datetime.fromisoformat("2026-07-13T07:00:00+02:00")
+    monkeypatch.setattr(integration_module, "ha_now", lambda: now)
     original_data = {
         CONF_CHILD_SLUG: "lena",
         CONF_USERNAME: "old-user",
@@ -471,13 +505,23 @@ def test_reauthentication_preserves_slug_and_entity_identities() -> None:
     after_hass = FakeHass()
     after_entry = FakeEntry(data=update.entry_data)
     after_entities: list[Any] = []
-    _run(async_setup_entry(after_hass, after_entry, kitafino_transport=successful_transport))
+
+    async def new_account_transport(
+        request: KitafinoTransportRequest,
+    ) -> KitafinoTransportResult:
+        return _meal_plan_response(request, _production_plan(("Mittwoch", "Reis", True)))
+
+    now = datetime.fromisoformat("2026-07-15T07:00:00+02:00")
+    _run(async_setup_entry(after_hass, after_entry, kitafino_transport=new_account_transport))
     _run(async_setup_sensors(after_hass, after_entry, after_entities.extend))
 
     assert update.entry_data[CONF_CHILD_SLUG] == "lena"
     assert [entity.unique_id for entity in before_entities] == [
         entity.unique_id for entity in after_entities
     ]
+    assert before_entities[1].native_value == "Synthetic pasta"
+    assert after_entities[1].available is False
+    assert after_entities[3].native_value == "Reis"
 
 
 def test_failed_reauthentication_leaves_existing_child_entities_unchanged() -> None:
@@ -529,6 +573,176 @@ def test_failed_initial_refresh_still_publishes_safe_entities() -> None:
     assert len(added) == 6
     assert added[0].native_value == "network_error"
     assert added[1].available is False
+
+
+@pytest.fixture
+def persistent_snapshots(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Path:
+    class FileStore:
+        def __init__(self, hass: Any, version: int, key: str, **kwargs: Any) -> None:
+            self.path = tmp_path / key
+
+        async def async_save(self, data: dict[str, Any]) -> None:
+            self.path.write_text(json.dumps(data))
+
+        async def async_load(self) -> dict[str, Any] | None:
+            return json.loads(self.path.read_text()) if self.path.exists() else None
+
+        async def async_remove(self) -> None:
+            self.path.unlink(missing_ok=True)
+
+    monkeypatch.setattr(storage_module, "Store", FileStore)
+    return tmp_path
+
+
+def test_restart_restores_only_past_meals_omitted_from_the_new_plan(
+    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path
+) -> None:
+    now = datetime.fromisoformat("2026-07-13T07:00:00+02:00")
+    monkeypatch.setattr(integration_module, "ha_now", lambda: now)
+    entry = FakeEntry(
+        data={
+            CONF_CHILD_SLUG: "lena",
+            CONF_USERNAME: "sample@example.test",
+            CONF_PASSWORD: "synthetic-password",
+        }
+    )
+    initial_plan = _production_plan(
+        ("Montag", "Pasta", True),
+        ("Dienstag", "Salat", True),
+        ("Mittwoch", "Reis", True),
+        ("Donnerstag", "Suppe", True),
+        ("Freitag", "Brot", True),
+    )
+    updated_plan = _production_plan(
+        ("Dienstag", "Salat", False),
+        ("Donnerstag", "Gemüse", True),
+    )
+    later_plan = _production_plan(("Donnerstag", "Gemüse", True))
+    responses = iter((initial_plan, updated_plan, later_plan))
+
+    async def transport(request: KitafinoTransportRequest) -> KitafinoTransportResult:
+        return _meal_plan_response(request, next(responses))
+
+    before = FakeHass()
+    _run(async_setup_entry(before, entry, kitafino_transport=transport))
+
+    now = datetime.fromisoformat("2026-07-15T07:00:00+02:00")
+    after = FakeHass()
+    restarted_entry = FakeEntry(data=dict(entry.data))
+    _run(async_setup_entry(after, restarted_entry, kitafino_transport=transport))
+    sensors: list[Any] = []
+    _run(async_setup_sensors(after, restarted_entry, sensors.extend))
+    _, monday, tuesday, wednesday, thursday, friday = sensors
+
+    assert monday.native_value == "Pasta"
+    assert monday.extra_state_attributes["stale"] is True
+    assert thursday.native_value == "Gemüse"
+    assert thursday.extra_state_attributes["stale"] is False
+    for canceled in (tuesday, wednesday, friday):
+        assert canceled.native_value is None
+        assert canceled.available is False
+
+    now = datetime.fromisoformat("2026-07-17T07:00:00+02:00")
+    later = FakeHass()
+    _run(async_setup_entry(later, entry, kitafino_transport=transport))
+    coordinator = later.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+    assert [meal.weekday for meal in coordinator.snapshot.entries] == [
+        "monday",
+        "thursday",
+    ]
+
+
+def test_failed_restart_on_new_week_does_not_show_last_weeks_meals(
+    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path
+) -> None:
+    now = datetime.fromisoformat("2026-07-17T07:00:00+02:00")
+    monkeypatch.setattr(integration_module, "ha_now", lambda: now)
+    entry = FakeEntry()
+    _run(async_setup_entry(FakeHass(), entry, kitafino_transport=successful_transport))
+
+    now = datetime.fromisoformat("2026-07-20T07:00:00+02:00")
+    restarted = FakeHass()
+    _run(async_setup_entry(restarted, entry, kitafino_transport=failing_transport))
+    coordinator = restarted.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+
+    assert coordinator.snapshot.health.last_error == "network_error"
+    assert coordinator.snapshot.entries == []
+
+
+def test_removing_entry_drains_refresh_and_deletes_its_persisted_plan(
+    persistent_snapshots: Path,
+) -> None:
+    async def scenario() -> None:
+        hass = FakeHass()
+        entry = FakeEntry()
+        request_started = asyncio.Event()
+        finish_request = asyncio.Event()
+
+        await async_setup_entry(hass, entry, kitafino_transport=successful_transport)
+        coordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+        fetch_source = coordinator.fetch_source
+
+        async def finish_delayed_fetch() -> str:
+            request_started.set()
+            await finish_request.wait()
+            return await fetch_source()
+
+        coordinator.fetch_source = finish_delayed_fetch
+        refresh = asyncio.create_task(coordinator.async_refresh())
+        await request_started.wait()
+        unload = asyncio.create_task(async_unload_entry(hass, entry))
+        await asyncio.sleep(0)
+        unload_finished_while_refreshing = unload.done()
+        finish_request.set()
+        await refresh
+        assert await unload
+        assert not unload_finished_while_refreshing
+        await async_remove_entry(hass, entry)
+        with pytest.raises(RuntimeError, match="unloaded"):
+            await coordinator.async_refresh()
+        assert list(persistent_snapshots.iterdir()) == []
+
+    _run(scenario())
+
+
+def test_successful_refresh_after_canceling_the_only_meal(
+    persistent_snapshots: Path,
+) -> None:
+    hass = FakeHass()
+    entry = FakeEntry(
+        data={
+            CONF_CHILD_SLUG: "lena",
+            CONF_USERNAME: "sample@example.test",
+            CONF_PASSWORD: "synthetic-password",
+        }
+    )
+    responses = iter(
+        (
+            _production_plan(("Freitag", "Pasta", True)),
+            _production_plan(("Freitag", "Pasta", False)),
+        )
+    )
+
+    async def transport(request: KitafinoTransportRequest) -> KitafinoTransportResult:
+        return _meal_plan_response(request, next(responses))
+
+    _run(async_setup_entry(hass, entry, kitafino_transport=transport))
+    coordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+    assert coordinator.snapshot.current_meal("friday", child_slug="lena") is not None
+
+    snapshot = _run(coordinator.async_refresh())
+
+    assert snapshot.health.state == "ok"
+    assert snapshot.entries == []
+
+    restarted = FakeHass()
+    _run(async_setup_entry(restarted, entry, kitafino_transport=failing_transport))
+    restored = restarted.data[DOMAIN][entry.entry_id][COORDINATOR_KEY].snapshot
+    assert restored.health.state == "stale"
+    assert restored.last_successful_update == snapshot.last_successful_update
+    assert restored.entries == []
 
 
 def test_runtime_setup_public_state_contains_no_secret_markers() -> None:

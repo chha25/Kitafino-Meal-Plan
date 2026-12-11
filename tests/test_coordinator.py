@@ -28,8 +28,8 @@ from custom_components.speiseplan.operational_logging import RedactedOperational
 from custom_components.speiseplan.storage import SnapshotStore
 
 
-FETCHED_AT = "2026-07-12T06:00:00+02:00"
-SECOND_FETCHED_AT = "2026-07-12T07:00:00+02:00"
+FETCHED_AT = "2026-07-13T06:00:00+02:00"
+SECOND_FETCHED_AT = "2026-07-15T07:00:00+02:00"
 RAW_HTML = "<html>RAW_KITAFINO_HTML_CAPTURE parent@example.test</html>"
 
 
@@ -481,8 +481,7 @@ def test_successful_partial_refresh_retains_complete_known_week() -> None:
     assert _run(store.async_load()).entries == snapshot.entries
 
 
-def test_successful_empty_refresh_retains_valid_known_week_as_stale() -> None:
-    same_week_refresh = "2026-07-13T07:00:00+02:00"
+def test_successful_empty_refresh_retains_only_past_meals_as_stale() -> None:
     store = SnapshotStore()
     prior = MealPlanSnapshot(
         health=MealPlanSnapshot.empty(fetched_at=FETCHED_AT, health_state="ok").health,
@@ -495,16 +494,13 @@ def test_successful_empty_refresh_retains_valid_known_week_as_stale() -> None:
         fetch_source=_fetch_source,
         parse_source=lambda source, *, fetched_at: [],
         store=store,
-        clock=SequenceClock(same_week_refresh),
+        clock=SequenceClock(SECOND_FETCHED_AT),
     )
 
     snapshot = _run(coordinator.async_refresh())
 
     assert snapshot.health.state == "ok"
-    assert snapshot.entries == [
-        _entry(stale=True, weekday="monday"),
-        _entry(stale=True, weekday="friday"),
-    ]
+    assert snapshot.entries == [_entry(stale=True, weekday="monday")]
     assert _run(store.async_load()).entries == snapshot.entries
 
 

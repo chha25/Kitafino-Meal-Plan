@@ -7,8 +7,10 @@ from typing import Any
 
 try:
     from homeassistant.helpers.event import async_track_time_change
+    from homeassistant.util.dt import now as ha_now
 except ModuleNotFoundError:  # pragma: no cover - local tests without HA installed
     async_track_time_change = None  # type: ignore[assignment]
+    ha_now = None  # type: ignore[assignment]
 
 from .config_flow import build_default_options, normalize_child_slug
 from .const import (
@@ -22,7 +24,7 @@ from .const import (
 )
 from .coordinator import SpeiseplanDataUpdateCoordinator
 from .kitafino.client import KitafinoClient, KitafinoTransport
-from .kitafino.parser import KitafinoParser
+from .kitafino.parser import KitafinoParser, ParsedMealPlan
 from .meal_images import DATA_MEAL_PICTURES, load_meal_pictures
 from .models import Child
 from .mqtt import async_schedule_publish_if_enabled
@@ -51,6 +53,7 @@ async def async_setup_entry(
     coordinator = build_runtime_coordinator(
         entry,
         kitafino_transport=kitafino_transport,
+        store=SnapshotStore.for_entry(hass, entry),
     )
     await coordinator.async_load_cached_snapshot()
     snapshot = await coordinator.async_refresh(phase="setup")
@@ -80,8 +83,7 @@ async def async_setup_entry(
         )
         await async_schedule_publish_if_enabled(hass, entry, snapshot)
     except Exception:
-        _cleanup_runtime_callbacks(runtime_data)
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        await _async_stop_entry(hass, entry.entry_id)
         raise
     return True
 
@@ -95,11 +97,22 @@ async def async_unload_entry(hass: Any, entry: Any) -> bool:
         if not unload_ok:
             return False
 
-    domain_data = hass.data.get(DOMAIN, {})
-    runtime_data = domain_data.pop(entry.entry_id, None)
-    if isinstance(runtime_data, dict):
-        _cleanup_runtime_callbacks(runtime_data)
+    await _async_stop_entry(hass, entry.entry_id)
     return True
+
+
+async def async_remove_entry(hass: Any, entry: Any) -> None:
+    """Remove persisted meal data when its config entry is deleted."""
+    await _async_stop_entry(hass, entry.entry_id)
+    await SnapshotStore.for_entry(hass, entry).async_remove()
+
+
+async def _async_stop_entry(hass: Any, entry_id: str) -> None:
+    """Detach the runtime and wait for any active snapshot write."""
+    runtime_data = hass.data.get(DOMAIN, {}).pop(entry_id, None)
+    if runtime_data is not None:
+        _cleanup_runtime_callbacks(runtime_data)
+        await runtime_data[COORDINATOR_KEY].async_stop()
 
 
 def _schedule_daily_refresh(
@@ -182,12 +195,13 @@ def build_runtime_coordinator(
         shared_source = False
 
     def clock() -> str:
-        return datetime.now().astimezone().isoformat()
+        now = ha_now() if ha_now is not None else datetime.now().astimezone()
+        return now.isoformat()
 
-    def parse_source(source: str, *, fetched_at: str) -> Any:
+    def parse_source(source: str, *, fetched_at: str) -> ParsedMealPlan:
         parsed_time = datetime.fromisoformat(fetched_at)
         iso_calendar = parsed_time.isocalendar()
-        return parser.parse_current_week(
+        return parser.parse_current_week_plan(
             source,
             fetched_at=fetched_at,
             iso_year=iso_calendar.year,

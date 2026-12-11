@@ -5,12 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 from typing import Any
+from uuid import uuid4
 
 from .const import (
     CHILD_SLUG_MAX_LENGTH,
     CHILD_SLUG_RESERVED,
     CONF_CHILD_SLUG,
     CONF_PASSWORD,
+    CONF_SOURCE_REVISION,
     CONF_USERNAME,
     DEFAULT_MQTT_ENABLED,
     DEFAULT_SHARED_SOURCE,
@@ -447,6 +449,9 @@ def merge_credential_update(
         for key, value in existing_data.items()
         if key not in OPTION_KEYS
     }
+    username = credential_data.get(CONF_USERNAME)
+    if username is not None and username != existing_data.get(CONF_USERNAME):
+        safe_existing_data[CONF_SOURCE_REVISION] = uuid4().hex
     return {**safe_existing_data, **credential_data}
 
 

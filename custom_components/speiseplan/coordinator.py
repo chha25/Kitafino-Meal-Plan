@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from .kitafino.errors import (
     KitafinoCannotConnectError,
     KitafinoInvalidAuthError,
     error_code,
 )
+from .kitafino.parser import ParsedMealPlan
 from .models import (
     WEEKDAYS,
     WEEK_KINDS,
@@ -27,7 +28,7 @@ from .operational_logging import (
 from .storage import SnapshotStore
 
 FetchSource = Callable[[], Awaitable[str]]
-ParseSource = Callable[[str], list[MealEntry]]
+ParseSource = Callable[..., ParsedMealPlan | list[MealEntry]]
 Clock = Callable[[], str]
 SnapshotUpdateCallback = Callable[[MealPlanSnapshot], Awaitable[None]]
 SnapshotListener = Callable[[], None]
@@ -40,7 +41,7 @@ class SpeiseplanDataUpdateCoordinator:
         self,
         *,
         fetch_source: FetchSource,
-        parse_source: Callable[..., list[MealEntry]],
+        parse_source: ParseSource,
         store: SnapshotStore | None = None,
         clock: Clock,
         children: list[Child] | None = None,
@@ -66,6 +67,7 @@ class SpeiseplanDataUpdateCoordinator:
         self.snapshot: MealPlanSnapshot | None = None
         self._listeners: set[SnapshotListener] = set()
         self._refresh_lock = asyncio.Lock()
+        self._stopped = False
 
     def async_add_listener(self, listener: SnapshotListener) -> Callable[[], None]:
         """Subscribe to snapshot replacements and return an unsubscribe callback."""
@@ -78,21 +80,36 @@ class SpeiseplanDataUpdateCoordinator:
 
     async def async_load_cached_snapshot(self) -> MealPlanSnapshot | None:
         """Load the last successful sanitized snapshot into coordinator state."""
-        cached = await self.store.async_load()
-        self.snapshot = self._owned_cached_snapshot(cached)
+        self.snapshot = await self._async_load_owned_snapshot()
         return self.snapshot
+
+    async def _async_load_owned_snapshot(self) -> MealPlanSnapshot | None:
+        """Ignore unreadable snapshot data and verify the cached owner."""
+        try:
+            cached = await self.store.async_load()
+        except (KeyError, TypeError, ValueError):
+            return None
+        return self._owned_cached_snapshot(cached)
 
     async def async_refresh(self, *, phase: str = "refresh") -> MealPlanSnapshot:
         """Refresh source data and apply stale policy on failure."""
         async with self._refresh_lock:
+            if self._stopped:
+                raise RuntimeError("Speiseplan entry is unloaded")
             return await self._async_refresh_locked(phase=phase)
+
+    async def async_stop(self) -> None:
+        """Close the coordinator after any in-flight refresh finishes writing."""
+        self._stopped = True
+        async with self._refresh_lock:
+            self.snapshot_update_callback = None
 
     async def _async_refresh_locked(self, *, phase: str) -> MealPlanSnapshot:
         """Refresh once while the public refresh lock is held."""
         fetched_at = self.clock()
         try:
             source = await self.fetch_source()
-            entries = self.parse_source(source, fetched_at=fetched_at)
+            parsed = self.parse_source(source, fetched_at=fetched_at)
         except Exception as err:
             failure_code = error_code(err)
             diagnostics = (
@@ -118,11 +135,8 @@ class SpeiseplanDataUpdateCoordinator:
             await self._async_notify_snapshot_update(snapshot)
             return snapshot
 
-        fresh_entries = [self._stamp_fresh_owner(entry) for entry in entries]
-        merged_entries = await self._merged_successful_entries(
-            fresh_entries,
-            fetched_at=fetched_at,
-        )
+        plan = parsed if isinstance(parsed, ParsedMealPlan) else ParsedMealPlan(parsed)
+        merged_entries = await self._merged_successful_entries(plan, fetched_at=fetched_at)
         snapshot = MealPlanSnapshot(
             health=HealthStatus(
                 state="ok",
@@ -154,37 +168,35 @@ class SpeiseplanDataUpdateCoordinator:
 
     async def _merged_successful_entries(
         self,
-        fresh_entries: list[MealEntry],
+        plan: ParsedMealPlan,
         *,
         fetched_at: str,
     ) -> list[MealEntry]:
-        """Merge fresh output with the valid prior snapshot by meal identity."""
-        prior = self.snapshot
-        if prior is None:
-            try:
-                prior = await self.store.async_load()
-            except (TypeError, ValueError):
-                prior = None
-        prior = self._owned_cached_snapshot(prior)
-        allowed_scopes = {_entry_scope(entry) for entry in fresh_entries}
-        if not allowed_scopes:
-            allowed_scopes = self._empty_parse_scopes(fetched_at)
+        """Keep omitted past meals unless the current plan shows no order."""
+        prior = self._owned_cached_snapshot(self.snapshot)
+        if self.snapshot is None:
+            prior = await self._async_load_owned_snapshot()
+        fetched_date = _fetch_date(fetched_at)
+        allowed_scopes = self._week_scopes(fetched_date)
+        today = fetched_date.weekday() if fetched_date is not None else 0
         merged = {
             _entry_identity(entry): _mark_entry_stale(entry)
             for entry in (prior.entries if prior is not None else [])
             if _entry_scope(entry) in allowed_scopes
+            and entry.week_kind == "current"
+            and WEEKDAYS.index(entry.weekday) < today
+            and entry.weekday not in plan.unordered_weekdays
         }
+        fresh_entries = [self._stamp_fresh_owner(entry) for entry in plan.entries]
         merged.update({_entry_identity(entry): entry for entry in fresh_entries})
         return sorted(merged.values(), key=_entry_sort_key)
 
-    def _empty_parse_scopes(
+    def _week_scopes(
         self,
-        fetched_at: str,
+        fetched_date: date | None,
     ) -> set[tuple[str, bool, int, int, str]]:
         """Return this owner's current and next ISO-week scopes at refresh time."""
-        try:
-            fetched_date = datetime.fromisoformat(fetched_at).date()
-        except ValueError:
+        if fetched_date is None:
             return set()
         owner = self.child_slug or "shared"
         scopes = set()
@@ -224,8 +236,9 @@ class SpeiseplanDataUpdateCoordinator:
     ) -> MealPlanSnapshot:
         """Build a failure snapshot using prior successful data when available."""
         failure_code = error_code(error)
-        prior = self.snapshot or await self.store.async_load()
-        prior = self._owned_cached_snapshot(prior)
+        prior = self._owned_cached_snapshot(self.snapshot)
+        if self.snapshot is None:
+            prior = await self._async_load_owned_snapshot()
         if prior is None:
             return MealPlanSnapshot(
                 health=HealthStatus(
@@ -239,6 +252,7 @@ class SpeiseplanDataUpdateCoordinator:
                 parser_version=self.parser_version,
             )
 
+        allowed_scopes = self._week_scopes(_fetch_date(fetched_at))
         return MealPlanSnapshot(
             health=HealthStatus(
                 state="stale",
@@ -247,7 +261,11 @@ class SpeiseplanDataUpdateCoordinator:
                 fetched_at=fetched_at,
             ),
             children=prior.children,
-            entries=[_mark_entry_stale(entry) for entry in prior.entries],
+            entries=[
+                _mark_entry_stale(entry)
+                for entry in prior.entries
+                if _entry_scope(entry) in allowed_scopes
+            ],
             fetched_at=fetched_at,
             last_successful_update=prior.last_successful_update,
             shared_source=prior.shared_source,
@@ -295,6 +313,14 @@ class SpeiseplanDataUpdateCoordinator:
             children=self.children,
             shared_source=False,
         )
+
+
+def _fetch_date(fetched_at: str) -> date | None:
+    """Return the date in the refresh clock's local timezone."""
+    try:
+        return datetime.fromisoformat(fetched_at).date()
+    except ValueError:
+        return None
 
 
 def _mark_entry_stale(entry: MealEntry) -> MealEntry:
