@@ -4,13 +4,13 @@ Kitafino Meal Plan is a Home Assistant custom integration for showing Kitafino m
 
 ## Status
 
-Version `1.3.1` provides:
+Version `1.3.2` provides:
 
 - HACS custom repository installation
 - Home Assistant minimum version `2026.6.4`
 - Initial Home Assistant UI credential setup
 - One independently authenticated config entry and entity set per child
-- Native weekday image entities with 57 bundled meal photos and a dashboard example
+- Native weekday image entities with 57 bundled meal photos, a standard fallback image, and a dashboard example
 - Reliable scheduled refresh at the configured Home Assistant local time
 - Immediate native entity updates after scheduled and manual refreshes
 - Rate-limited, privacy-safe success logging for operational visibility
@@ -61,7 +61,11 @@ Entity states, attributes, diagnostics, and examples must not contain Kitafino c
 
 ## Meal Pictures in a Dashboard
 
-Each weekday has a companion image entity named `image.speiseplan_{slug}_current_{weekday}`. For a legacy entry, use `shared` in place of `{slug}`. Home Assistant's image proxy serves the JPG with a rotating access token. The files are installed with the integration. The catalog is in [`Gerichte.csv`](custom_components/speiseplan/meal_pictures/Gerichte.csv), where `Varianten` lists alternate menu names separated by `|`. [Home Assistant image entities](https://contributors.home-assistant.io/core/entities/image/#fetching-and-caching)
+Each weekday has a companion image entity named `image.speiseplan_{slug}_current_{weekday}`. For a legacy entry, use `shared` in place of `{slug}`. Home Assistant's image proxy serves the JPG with a rotating access token. The files are installed with the integration. Each `Bilddatei` is relative to the directory containing the catalog. `Anzahl` records statistics. [Gerichte.csv](custom_components/speiseplan/meal_pictures/Gerichte.csv), [Home Assistant image entities](https://contributors.home-assistant.io/core/entities/image/#fetching-and-caching)
+
+The matcher tries exact `Gericht` names, then unique normalized matches for the full dish, then explicit `Ausweichvarianten`. Use `Varianten` for alternate names for the same dish and `Ausweichvarianten` for full menu texts that may use this picture as a fallback. Separate entries in either column with `|`. The dashboard displays the original menu text.
+
+Unknown or ambiguous dishes use the bundled `Bilder/standard.jpg`. Home Assistant logs unmatched original menu texts for catalog maintenance, with duplicate recent texts suppressed.
 
 After installing this version and restarting Home Assistant, add a Markdown card to your dashboard and paste the YAML below. Replace `kind_1` with your child slug or use `shared` for a legacy entry. [Home Assistant Markdown card documentation](https://www.home-assistant.io/dashboards/markdown/)
 

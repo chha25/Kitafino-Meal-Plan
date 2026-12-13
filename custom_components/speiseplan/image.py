@@ -10,7 +10,7 @@ from homeassistant.components.image import ImageEntity
 
 from .const import DOMAIN, WEEKDAYS
 from .coordinator import SpeiseplanDataUpdateCoordinator
-from .meal_images import DATA_MEAL_PICTURES, normalize_meal_name
+from .meal_images import DATA_MEAL_PICTURES, MealPictureCatalog
 from .services import COORDINATOR_KEY
 
 
@@ -24,7 +24,7 @@ class SpeiseplanMealImage(ImageEntity):
         hass: Any,
         coordinator: SpeiseplanDataUpdateCoordinator,
         weekday: str,
-        pictures: dict[str, Path],
+        pictures: MealPictureCatalog | None,
     ) -> None:
         super().__init__(hass)
         self.coordinator = coordinator
@@ -58,12 +58,12 @@ class SpeiseplanMealImage(ImageEntity):
         """Select the catalog entry for the current snapshot."""
         snapshot = self.coordinator.snapshot
         picture = None
-        if snapshot is not None:
+        if snapshot is not None and self._pictures is not None:
             meal = snapshot.current_meal(
                 self.weekday, child_slug=self.coordinator.child_slug
             )
             if meal is not None:
-                picture = self._pictures.get(normalize_meal_name(meal.meal_text))
+                picture = self._pictures.find(meal.meal_text)
 
         if picture == self._picture:
             return False
@@ -89,7 +89,7 @@ async def async_setup_entry(hass: Any, entry: Any, async_add_entities: Any) -> N
     if coordinator is None:
         return
 
-    pictures = hass.data.get(DATA_MEAL_PICTURES, {})
+    pictures = hass.data.get(DATA_MEAL_PICTURES)
     async_add_entities(
         [
             SpeiseplanMealImage(hass, coordinator, weekday, pictures)

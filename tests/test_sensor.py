@@ -364,14 +364,17 @@ def test_current_week_images_follow_the_meal_sensors(
         assert monday.state_writes == 0
         assert monday.image_last_updated == initial_updated_at
 
-        coordinator.replace_snapshot(
-            _snapshot(meal_entry("Köttbullar (Rind) mit Soße und Nudeln oder"))
+        gnocchi = (
+            "Kartoffelgnocchis mit Tomatensoße und geriebenen Käse "
+            "oder (Dessert: Obst (saisonal))."
         )
+        coordinator.replace_snapshot(_snapshot(meal_entry(gnocchi)))
         assert monday.state_writes == 1
         assert monday.image_last_updated != initial_updated_at
         assert await monday.async_image() == (
-            image_directory / "07-kottbullar-rind-mit-soe-und-nudeln.jpg"
+            image_directory / "08-kartoffelgnocchis-mit-tomatensugo-und-geriebenem-kase.jpg"
         ).read_bytes()
+        assert sensors[1].native_value == gnocchi
 
         unknown = "Köttbullar (Rind) mit Soße und Kartoffeln"
         coordinator.replace_snapshot(
@@ -382,15 +385,21 @@ def test_current_week_images_follow_the_meal_sensors(
             )
         )
         assert monday.state_writes == 2
+        assert monday.available is True
+        assert monday.image_last_updated is not None
+        assert await monday.async_image() == (image_directory / "standard.jpg").read_bytes()
+        assert sensors[1].native_value == unknown
+
+        coordinator.replace_snapshot(_snapshot())
+        assert monday.state_writes == 3
         assert monday.available is False
         assert monday.image_last_updated is None
         assert await monday.async_image() is None
-        assert sensors[1].native_value == unknown
 
         for remove in monday.on_remove + tuesday.on_remove:
             remove()
         coordinator.replace_snapshot(_snapshot(meal_entry(first_meal)))
-        assert monday.state_writes == 2
+        assert monday.state_writes == 3
         assert not coordinator.listeners
 
     _run(exercise_platforms())

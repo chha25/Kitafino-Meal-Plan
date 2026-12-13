@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-13
+
+### Added
+
+- Bundle a standard image for unknown or ambiguous meals and log unmatched menu names for catalog maintenance.
+
+### Fixed
+
+- Match equivalent spellings and menu terms across the meal photo catalog. Give exact dish names priority and use explicit catalog fallbacks for different sides.
+
 ## [1.3.1] - 2026-12-11
 
 ### Fixed
@@ -87,7 +97,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Diagnostics, MQTT payloads, fixtures, and repository examples exclude raw HTML, account identifiers, and sensitive HTTP data.
 - Local investigation material under `.private/` is excluded from version control.
 
-[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.2...HEAD
+[1.3.2]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.2
 [1.3.1]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.1
 [1.3.0]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.0
 [1.2.0]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.2.0
