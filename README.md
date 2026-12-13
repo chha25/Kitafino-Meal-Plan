@@ -4,7 +4,7 @@ Kitafino Meal Plan is a Home Assistant custom integration for showing Kitafino m
 
 ## Status
 
-Version `1.3.2` provides:
+Version `1.3.3` provides:
 
 - HACS custom repository installation
 - Home Assistant minimum version `2026.6.4`
@@ -63,7 +63,7 @@ Entity states, attributes, diagnostics, and examples must not contain Kitafino c
 
 Each weekday has a companion image entity named `image.speiseplan_{slug}_current_{weekday}`. For a legacy entry, use `shared` in place of `{slug}`. Home Assistant's image proxy serves the JPG with a rotating access token. The files are installed with the integration. Each `Bilddatei` is relative to the directory containing the catalog. `Anzahl` records statistics. [Gerichte.csv](custom_components/speiseplan/meal_pictures/Gerichte.csv), [Home Assistant image entities](https://contributors.home-assistant.io/core/entities/image/#fetching-and-caching)
 
-The matcher tries exact `Gericht` names, then unique normalized matches for the full dish, then explicit `Ausweichvarianten`. Use `Varianten` for alternate names for the same dish and `Ausweichvarianten` for full menu texts that may use this picture as a fallback. Separate entries in either column with `|`. The dashboard displays the original menu text.
+The matcher tries exact `Gericht` names, then unique normalized matches for the full dish, then explicit `Ausweichvarianten`. Use `Varianten` for alternate names for the same dish and `Ausweichvarianten` for full menu texts that may use this picture as a fallback. If those lookups miss, `Hauptgericht` defines the required components, such as `Kartoffelgnocchi mit Tomatensoße`. A unique match can include extra sides. Separate alternate names in each column with `|`. The dashboard displays the original menu text.
 
 Unknown or ambiguous dishes use the bundled `Bilder/standard.jpg`. Home Assistant logs unmatched original menu texts for catalog maintenance, with duplicate recent texts suppressed.
 

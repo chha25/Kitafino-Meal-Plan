@@ -20,6 +20,7 @@ _MENU_SUFFIX = re.compile(
 )
 _UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue"})
 _COMPONENT_SEPARATOR = re.compile(r"[,;+&]|\b(?:mit|und|dazu|sowie)\b")
+_MENU_ALTERNATIVE = re.compile(r"\boder\b")
 _PUNCTUATION = re.compile(r"[\W_]+")
 _SAUCE_ENDING = re.compile(r"(?:sauce|sugo)\b")
 _COMPONENT_VARIANTS = {
@@ -83,7 +84,7 @@ def _add_picture(index: dict[str, Path | None], key: str, picture: Path) -> None
 
 
 class MealPictureCatalog:
-    """Resolve exact names, normalized dishes, and explicit fallback dishes."""
+    """Resolve full menu names and explicitly cataloged fallback pictures."""
 
     def __init__(
         self,
@@ -91,11 +92,13 @@ class MealPictureCatalog:
         *,
         variants: Iterable[tuple[str, Path]] = (),
         fallbacks: Iterable[tuple[str, Path]] = (),
+        main_dishes: Iterable[tuple[str, Path]] = (),
         default_picture: Path | None = None,
     ) -> None:
         self._exact: dict[str, Path | None] = {}
         self._normalized: dict[str, Path | None] = {}
         self._fallbacks: dict[str, Path | None] = {}
+        self._main_dishes: dict[str, list[tuple[frozenset[str], Path]]] = {}
         self._default_picture = default_picture
         self._reported_misses: deque[str] = deque(maxlen=256)
         for name, picture in names:
@@ -105,6 +108,10 @@ class MealPictureCatalog:
             _add_picture(self._normalized, _normalized_key(name), picture)
         for name, picture in fallbacks:
             _add_picture(self._fallbacks, _normalized_key(name), picture)
+        for name, picture in main_dishes:
+            main, *components = _normalized_key(name).split("|")
+            if main:
+                self._main_dishes.setdefault(main, []).append((frozenset(components), picture))
 
     def find(self, meal: str) -> Path | None:
         """Return the best match, using the default for misses and ties."""
@@ -119,8 +126,24 @@ class MealPictureCatalog:
             elif normalized in self._fallbacks:
                 picture = self._fallbacks[normalized]
             else:
-                return self._unmatched(meal, "unknown")
+                return self._find_main_dish(meal, normalized)
         return picture if picture is not None else self._unmatched(meal, "ambiguous")
+
+    def _find_main_dish(self, meal: str, normalized: str) -> Path | None:
+        """Require every listed main dish component and allow additional sides."""
+        if _MENU_ALTERNATIVE.search(normalize_meal_name(meal)):
+            return self._unmatched(meal, "unknown")
+
+        main, *components = normalized.split("|")
+        served_components = set(components)
+        pictures = {
+            picture
+            for required, picture in self._main_dishes.get(main, ())
+            if required <= served_components
+        }
+        if len(pictures) == 1:
+            return pictures.pop()
+        return self._unmatched(meal, "ambiguous" if pictures else "unknown")
 
     def _unmatched(self, meal: str, reason: str) -> Path | None:
         """Record the original menu name locally for later catalog maintenance."""
@@ -158,6 +181,7 @@ def load_meal_pictures() -> MealPictureCatalog:
     names: list[tuple[str, Path]] = []
     variants: list[tuple[str, Path]] = []
     fallbacks: list[tuple[str, Path]] = []
+    main_dishes: list[tuple[str, Path]] = []
     try:
         catalog = directory / "Gerichte.csv"
         with catalog.open(encoding="utf-8-sig", newline="") as catalog_file:
@@ -170,6 +194,7 @@ def load_meal_pictures() -> MealPictureCatalog:
                 for column, entries in (
                     ("Varianten", variants),
                     ("Ausweichvarianten", fallbacks),
+                    ("Hauptgericht", main_dishes),
                 ):
                     entry_names = (row.get(column) or "").split("|")
                     entries.extend((name, picture) for name in entry_names if name)
@@ -179,6 +204,7 @@ def load_meal_pictures() -> MealPictureCatalog:
         names,
         variants=variants,
         fallbacks=fallbacks,
+        main_dishes=main_dishes,
         default_picture=_catalog_picture(
             directory, Path(MEAL_PICTURE_DIRECTORY.name) / "standard.jpg"
         ),

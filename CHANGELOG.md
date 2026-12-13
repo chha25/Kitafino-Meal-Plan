@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-13
+
+### Fixed
+
+- Match all 57 meal photos by their cataloged main dishes when menus list different sides or garnishes.
+- Use distinguishing sauces and sides when several photos cover the same main dish. Ambiguous matches use the standard picture.
+
 ## [1.3.2] - 2026-12-13
 
 ### Added
@@ -97,7 +104,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Diagnostics, MQTT payloads, fixtures, and repository examples exclude raw HTML, account identifiers, and sensitive HTTP data.
 - Local investigation material under `.private/` is excluded from version control.
 
-[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.2...HEAD
+[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.3...HEAD
+[1.3.3]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.3
 [1.3.2]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.2
 [1.3.1]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.1
 [1.3.0]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.0
