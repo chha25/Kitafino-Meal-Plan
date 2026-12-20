@@ -596,8 +596,9 @@ def persistent_snapshots(
     return tmp_path
 
 
-def test_restart_restores_only_past_meals_omitted_from_the_new_plan(
-    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path
+@pytest.mark.parametrize("restart_date", ["2026-07-15", "2026-07-16"])
+def test_restart_restores_only_past_meals_before_the_first_listed_day(
+    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path, restart_date: str
 ) -> None:
     now = datetime.fromisoformat("2026-07-13T07:00:00+02:00")
     monkeypatch.setattr(integration_module, "ha_now", lambda: now)
@@ -628,7 +629,7 @@ def test_restart_restores_only_past_meals_omitted_from_the_new_plan(
     before = FakeHass()
     _run(async_setup_entry(before, entry, kitafino_transport=transport))
 
-    now = datetime.fromisoformat("2026-07-15T07:00:00+02:00")
+    now = datetime.fromisoformat(f"{restart_date}T07:00:00+02:00")
     after = FakeHass()
     restarted_entry = FakeEntry(data=dict(entry.data))
     _run(async_setup_entry(after, restarted_entry, kitafino_transport=transport))
@@ -654,15 +655,111 @@ def test_restart_restores_only_past_meals_omitted_from_the_new_plan(
     ]
 
 
+@pytest.mark.parametrize(
+    "refresh_date", ["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-18"]
+)
+def test_gaps_between_ordered_days_stay_empty_after_restart(
+    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path, refresh_date: str
+) -> None:
+    now = datetime.fromisoformat("2026-12-14T06:00:00+01:00")
+    monkeypatch.setattr(integration_module, "ha_now", lambda: now)
+    entry = FakeEntry()
+    hass = FakeHass()
+    monday = ("Montag, 14.12.", "Pasta", True)
+    wednesday = ("Mittwoch, 16.12.", "Reis", True)
+    friday = ("Freitag, 18.12.", "Suppe", True)
+    plan = _production_plan(
+        monday,
+        ("Dienstag, 15.12.", "Salat", True),
+        wednesday,
+        ("Donnerstag, 17.12.", "Brot", True),
+        friday,
+    )
+
+    async def transport(request: KitafinoTransportRequest) -> KitafinoTransportResult:
+        return _meal_plan_response(request, plan)
+
+    _run(async_setup_entry(hass, entry, kitafino_transport=transport))
+    sensors: list[Any] = []
+    _run(async_setup_sensors(hass, entry, sensors.extend))
+    assert all(sensor.available for sensor in sensors[1:])
+
+    now = datetime.fromisoformat(f"{refresh_date}T08:00:00+01:00")
+    plan = _production_plan(monday, wednesday, friday)
+    coordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+    _run(coordinator.async_refresh())
+    assert [sensor.native_value for sensor in sensors[1:]] == [
+        "Pasta", None, "Reis", None, "Suppe"
+    ]
+
+    now = datetime.fromisoformat("2026-12-18T12:00:00+01:00")
+    plan = _production_plan(friday)
+    restarted = FakeHass()
+    _run(async_setup_entry(restarted, entry, kitafino_transport=transport))
+    restored = restarted.data[DOMAIN][entry.entry_id][COORDINATOR_KEY].snapshot
+    assert [(meal.weekday, meal.stale) for meal in restored.entries] == [
+        ("monday", True), ("wednesday", True), ("friday", False)
+    ]
+
+
+@pytest.mark.parametrize("restart", [False, True])
+@pytest.mark.parametrize("weekend", ["2026-12-19", "2026-12-20"])
+def test_weekend_refresh_does_not_fill_missing_days_from_previous_week(
+    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path, restart: bool, weekend: str
+) -> None:
+    now = datetime.fromisoformat("2026-12-18T06:00:00+01:00")
+    monkeypatch.setattr(integration_module, "ha_now", lambda: now)
+    entry = FakeEntry()
+    entry.data[CONF_CHILD_SLUG] = "kind_1"
+    plan = _production_plan(
+        ("Donnerstag, 17.12.", "Suppe", True),
+        ("Freitag, 18.12.", "Brot", True),
+    )
+
+    async def transport(request: KitafinoTransportRequest) -> KitafinoTransportResult:
+        return _meal_plan_response(request, plan)
+
+    hass = FakeHass()
+    _run(async_setup_entry(hass, entry, kitafino_transport=transport))
+    coordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+    assert [meal.weekday for meal in coordinator.snapshot.entries] == ["thursday", "friday"]
+
+    now = datetime.fromisoformat(f"{weekend}T06:00:00+01:00")
+    plan = _production_plan(
+        ("Montag, 21.12.", "Pasta", True),
+        ("Dienstag, 22.12.", "Reis", True),
+        ("Mittwoch, 23.12.", "Salat", True),
+    )
+    if restart:
+        hass = FakeHass()
+        _run(async_setup_entry(hass, entry, kitafino_transport=transport))
+    else:
+        _run(coordinator.async_refresh())
+
+    sensors: list[Any] = []
+    _run(async_setup_sensors(hass, entry, sensors.extend))
+    assert [sensor.native_value for sensor in sensors] == [
+        "ok", "Pasta", "Reis", "Salat", None, None
+    ]
+    assert not sensors[4].available and not sensors[5].available
+    assert {sensor.extra_state_attributes["iso_week"] for sensor in sensors[1:4]} == {52}
+
+    restarted = FakeHass()
+    _run(async_setup_entry(restarted, entry, kitafino_transport=failing_transport))
+    restored = restarted.data[DOMAIN][entry.entry_id][COORDINATOR_KEY].snapshot
+    assert [meal.weekday for meal in restored.entries] == ["monday", "tuesday", "wednesday"]
+
+
+@pytest.mark.parametrize("restart_date", ["2026-07-18", "2026-07-19", "2026-07-20"])
 def test_failed_restart_on_new_week_does_not_show_last_weeks_meals(
-    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path
+    monkeypatch: pytest.MonkeyPatch, persistent_snapshots: Path, restart_date: str
 ) -> None:
     now = datetime.fromisoformat("2026-07-17T07:00:00+02:00")
     monkeypatch.setattr(integration_module, "ha_now", lambda: now)
     entry = FakeEntry()
     _run(async_setup_entry(FakeHass(), entry, kitafino_transport=successful_transport))
 
-    now = datetime.fromisoformat("2026-07-20T07:00:00+02:00")
+    now = datetime.fromisoformat(f"{restart_date}T07:00:00+02:00")
     restarted = FakeHass()
     _run(async_setup_entry(restarted, entry, kitafino_transport=failing_transport))
     coordinator = restarted.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
@@ -705,6 +802,55 @@ def test_removing_entry_drains_refresh_and_deletes_its_persisted_plan(
         assert list(persistent_snapshots.iterdir()) == []
 
     _run(scenario())
+
+
+@pytest.mark.parametrize(
+    "refresh_at",
+    ["2026-12-20T20:00:00+01:00", "2026-12-21T07:00:00+01:00"],
+)
+@pytest.mark.parametrize(
+    "monday_rows",
+    [
+        (),
+        (("Montag, 14.12.", "Brot", True), ("Montag, 21.12.", "Pasta", False)),
+    ],
+    ids=["omitted", "explicit-with-previous-week"],
+)
+def test_evening_or_morning_cancellation_survives_restart(
+    monkeypatch: pytest.MonkeyPatch,
+    persistent_snapshots: Path,
+    refresh_at: str,
+    monday_rows: tuple[tuple[str, str, bool], ...],
+) -> None:
+    now = datetime.fromisoformat("2026-12-20T06:00:00+01:00")
+    monkeypatch.setattr(integration_module, "ha_now", lambda: now)
+    entry = FakeEntry()
+    hass = FakeHass()
+    tuesday = ("Dienstag", "Salat", True)
+    plan = _production_plan(("Montag", "Pasta", True), tuesday)
+
+    async def transport(request: KitafinoTransportRequest) -> KitafinoTransportResult:
+        return _meal_plan_response(request, plan)
+
+    _run(async_setup_entry(hass, entry, kitafino_transport=transport))
+    sensors: list[Any] = []
+    _run(async_setup_sensors(hass, entry, sensors.extend))
+    assert sensors[1].native_value == "Pasta"
+
+    plan = _production_plan(*monday_rows, tuesday)
+    now = datetime.fromisoformat(refresh_at)
+    coordinator = hass.data[DOMAIN][entry.entry_id][COORDINATOR_KEY]
+    _run(coordinator.async_refresh())
+    assert sensors[0].native_value == "ok"
+    assert not sensors[1].available
+    assert sensors[2].native_value == "Salat"
+
+    now = datetime.fromisoformat("2026-12-22T06:00:00+01:00")
+    plan = _production_plan(tuesday)
+    restarted = FakeHass()
+    _run(async_setup_entry(restarted, entry, kitafino_transport=transport))
+    restored = restarted.data[DOMAIN][entry.entry_id][COORDINATOR_KEY].snapshot
+    assert [meal.weekday for meal in restored.entries] == ["tuesday"]
 
 
 def test_successful_refresh_after_canceling_the_only_meal(

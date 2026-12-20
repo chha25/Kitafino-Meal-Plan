@@ -540,6 +540,24 @@ def test_successful_refresh_does_not_retain_previous_iso_week_or_year() -> None:
     assert _run(coordinator.async_refresh()).entries == [fresh]
 
 
+def test_refresh_does_not_save_other_weeks_as_current_meals() -> None:
+    store = SnapshotStore()
+    current = _entry(weekday="monday")
+    coordinator = SpeiseplanDataUpdateCoordinator(
+        fetch_source=_fetch_source,
+        parse_source=lambda source, *, fetched_at: [
+            current,
+            _entry(weekday="thursday", iso_week=28),
+            _entry(weekday="friday", iso_year=2025),
+        ],
+        store=store,
+        clock=SequenceClock(FETCHED_AT),
+    )
+
+    assert _run(coordinator.async_refresh()).entries == [current]
+    assert _run(store.async_load()).entries == [current]
+
+
 def test_successful_empty_refresh_does_not_retain_previous_week() -> None:
     prior = MealPlanSnapshot(
         health=MealPlanSnapshot.empty(fetched_at=FETCHED_AT, health_state="ok").health,

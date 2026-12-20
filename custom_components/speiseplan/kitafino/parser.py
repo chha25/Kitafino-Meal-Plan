@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from html.parser import HTMLParser
 import re
 
-from ..models import MealEntry
+from ..models import WEEKDAYS, MealEntry
 from .errors import KitafinoParseError
 
 PARSER_VERSION = "kitafino-html-v2"
 PRICE_PATTERN = re.compile(r"\b\d+[,.]\d{2}\s*(?:eur\b|€)", re.IGNORECASE)
 WHITESPACE_PATTERN = re.compile(r"\s+")
+HEADING_DATE_PATTERN = re.compile(
+    r"\b(?:(?P<iso>\d{4}-\d{2}-\d{2})|"
+    r"(?P<day>\d{1,2})[./]\s*(?P<month>\d{1,2})(?:[./]\s*(?P<year>\d{4}|\d{2}))?)\b"
+)
 WEEKDAY_ALIASES = {
     "monday": "monday",
     "montag": "monday",
@@ -439,13 +444,18 @@ class KitafinoParser:
             raise KitafinoParseError()
 
         entries: list[MealEntry] = []
+        found_current_section = False
         for section in parser.sections:
             if section.week_kind != "current":
                 continue
 
+            found_current_section = True
             weekday = _weekday_key(section.weekday_text)
             if weekday is None or not section.meal_text:
                 raise KitafinoParseError()
+            expected = _weekday_date(iso_year, iso_week, weekday)
+            if section.source_date is not None and section.source_date != expected.isoformat():
+                continue
 
             entries.append(
                 MealEntry(
@@ -462,7 +472,7 @@ class KitafinoParser:
                 )
             )
 
-        if not entries:
+        if not found_current_section:
             raise KitafinoParseError()
 
         return ParsedMealPlan(entries)
@@ -479,6 +489,24 @@ def _weekday_key(value: str) -> str | None:
     if match is None:
         return None
     return WEEKDAY_ALIASES.get(match.group(1).lower())
+
+
+def _weekday_date(iso_year: int, iso_week: int, weekday: str) -> date:
+    """Resolve the calendar date even when the ISO week spans New Year."""
+    return date.fromisocalendar(iso_year, iso_week, WEEKDAYS.index(weekday) + 1)
+
+
+def _heading_date(heading: str, *, default_year: int) -> str | None:
+    """Read an optional numeric date from a Kitafino weekday heading."""
+    match = HEADING_DATE_PATTERN.search(heading)
+    if match is None:
+        return None
+    if match["iso"]:
+        return match["iso"]
+    year = match["year"] or str(default_year)
+    if len(year) == 2:
+        year = f"{default_year // 100}{year}"
+    return f"{year}-{int(match['month']):02d}-{int(match['day']):02d}"
 
 
 def _normalize_text(value: str) -> str:
@@ -517,9 +545,16 @@ def _production_plan(
     entries: list[MealEntry] = []
     seen_weekdays: set[str] = set()
     unordered_weekdays: set[str] = set()
+    found_order_day = False
     for day in days:
-        weekday = _weekday_key(_normalize_text(" ".join(day.weekday_parts)))
+        heading = _normalize_text(" ".join(day.weekday_parts))
+        weekday = _weekday_key(heading)
         if weekday is None or not day.has_order_button:
+            continue
+        found_order_day = True
+        expected = _weekday_date(iso_year, iso_week, weekday)
+        source_date = _heading_date(heading, default_year=expected.year)
+        if source_date is not None and source_date != expected.isoformat():
             continue
         if weekday in seen_weekdays:
             raise KitafinoParseError()
@@ -535,12 +570,12 @@ def _production_plan(
                 iso_week=iso_week,
                 weekday=weekday,
                 meal_text=day.selected_meals[0],
-                source_date=None,
+                source_date=source_date,
                 fetched_at=fetched_at,
                 stale=False,
                 shared_source=shared_source,
             )
         )
-    if not seen_weekdays:
+    if not found_order_day:
         raise KitafinoParseError()
     return ParsedMealPlan(entries, frozenset(unordered_weekdays))

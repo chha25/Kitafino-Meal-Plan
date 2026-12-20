@@ -22,7 +22,7 @@ from .const import (
     OPTION_SHARED_SOURCE,
     OPTION_UPDATE_TIME,
 )
-from .coordinator import SpeiseplanDataUpdateCoordinator
+from .coordinator import SpeiseplanDataUpdateCoordinator, meal_plan_date
 from .kitafino.client import KitafinoClient, KitafinoTransport
 from .kitafino.parser import KitafinoParser, ParsedMealPlan
 from .meal_images import DATA_MEAL_PICTURES, load_meal_pictures
@@ -199,8 +199,8 @@ def build_runtime_coordinator(
         return now.isoformat()
 
     def parse_source(source: str, *, fetched_at: str) -> ParsedMealPlan:
-        parsed_time = datetime.fromisoformat(fetched_at)
-        iso_calendar = parsed_time.isocalendar()
+        local_date = datetime.fromisoformat(fetched_at).date()
+        iso_calendar = meal_plan_date(local_date).isocalendar()
         return parser.parse_current_week_plan(
             source,
             fetched_at=fetched_at,

@@ -14,15 +14,16 @@ from custom_components.speiseplan.kitafino.parser import PARSER_VERSION
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FETCHED_AT = "2026-07-12T06:00:00+02:00"
+FETCHED_AT = "2026-07-13T06:00:00+02:00"
+PRODUCTION_FETCHED_AT = "2026-07-20T06:00:00+02:00"
 
 
 def _parse(source: str):
     return KitafinoParser().parse_current_week(
         source,
-        fetched_at=FETCHED_AT,
+        fetched_at=PRODUCTION_FETCHED_AT,
         iso_year=2026,
-        iso_week=29,
+        iso_week=30,
     )
 
 
@@ -70,6 +71,12 @@ def test_parser_normalizes_meal_text_and_source_date() -> None:
     assert entries[0].source_date is None
     assert entries[1].meal_text == "Rice with vegetables"
     assert entries[1].source_date == "2026-07-14"
+
+
+def test_parser_excludes_legacy_meals_dated_outside_the_requested_week() -> None:
+    source = (ROOT / "tests/fixtures/kitafino_current_week.html").read_text()
+
+    assert [entry.weekday for entry in _parse(source)] == ["monday"]
 
 
 def test_parser_ignores_next_week_evidence_for_mvp() -> None:
@@ -204,14 +211,29 @@ def test_parser_extracts_only_selected_production_meals() -> None:
         "Invented selected noodles",
         "Invented selected soup with herbs",
     ]
-    assert all(entry.source_date is None for entry in entries)
+    assert [entry.source_date for entry in entries] == ["2026-07-20", "2026-07-21"]
     assert all(entry.child_key == "shared" for entry in entries)
     assert all(entry.week_kind == "current" for entry in entries)
     assert all(entry.iso_year == 2026 for entry in entries)
-    assert all(entry.iso_week == 29 for entry in entries)
-    assert all(entry.fetched_at == FETCHED_AT for entry in entries)
+    assert all(entry.iso_week == 30 for entry in entries)
+    assert all(entry.fetched_at == PRODUCTION_FETCHED_AT for entry in entries)
     assert all(entry.stale is False for entry in entries)
     assert all(entry.shared_source is True for entry in entries)
+
+
+def test_production_parser_ignores_orders_and_cancellations_from_other_weeks() -> None:
+    source = (ROOT / "tests/fixtures/kitafino_production_current_week.html").read_text()
+    plan = KitafinoParser().parse_current_week_plan(
+        source.replace("Montag, 20.07.", "Montag, 13.07.2026")
+        .replace("Tuesday 21/07", "Tuesday 28/07")
+        .replace('class="order_button_bestellt"', "", 1),
+        fetched_at=PRODUCTION_FETCHED_AT,
+        iso_year=2026,
+        iso_week=30,
+    )
+
+    assert plan.entries == []
+    assert plan.unordered_weekdays == frozenset()
 
 
 def test_production_parser_suppresses_presentation_and_action_noise() -> None:
@@ -241,6 +263,25 @@ def test_production_selected_marker_may_follow_description() -> None:
     assert [(entry.weekday, entry.meal_text) for entry in entries] == [
         ("friday", "Buffered invented meal")
     ]
+
+
+@pytest.mark.parametrize(
+    "heading", ["Freitag 01.01.", "Freitag 1.1.2027", "Freitag 2027-01-01"]
+)
+def test_production_parser_resolves_new_year_in_previous_iso_year(heading: str) -> None:
+    source = f"""
+    <div class="wochen_wrapper"><div class="order_woche_wrapper">
+      <div class="order_table">
+        <div class="order_info_wrapper"><strong class="left">{heading}</strong></div>
+        <div class="order_button_wrapper"><button class="order_button_bestellt">Soup</button></div>
+      </div>
+    </div></div>
+    """
+    entries = KitafinoParser().parse_current_week(
+        source, fetched_at="2026-12-28T07:00:00+01:00", iso_year=2026, iso_week=53
+    )
+
+    assert [entry.source_date for entry in entries] == ["2027-01-01"]
 
 
 @pytest.mark.parametrize(

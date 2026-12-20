@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-20
+
+### Fixed
+
+- Keep gaps anywhere in the meal plan empty after a refresh or restart. If Kitafino lists meals on Monday, Wednesday and Friday, Tuesday and Thursday stay empty, including their pictures.
+- Use the upcoming Monday's week on weekend refreshes. Check dates on orders and cancellations so entries from other weeks cannot overwrite the displayed plan, even across New Year.
+- Clear canceled meals and their pictures on the next successful refresh, including cancellations made the evening before or on the day of the meal.
+
+If you cancel after the daily refresh, run `speiseplan.refresh` that day so Home Assistant can pick up the change before Kitafino hides past days.
+
 ## [1.3.3] - 2026-12-13
 
 ### Fixed
@@ -104,7 +114,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 - Diagnostics, MQTT payloads, fixtures, and repository examples exclude raw HTML, account identifiers, and sensitive HTTP data.
 - Local investigation material under `.private/` is excluded from version control.
 
-[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.3...HEAD
+[Unreleased]: https://github.com/chha25/Kitafino-Meal-Plan/compare/v1.3.4...HEAD
+[1.3.4]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.4
 [1.3.3]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.3
 [1.3.2]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.2
 [1.3.1]: https://github.com/chha25/Kitafino-Meal-Plan/releases/tag/v1.3.1

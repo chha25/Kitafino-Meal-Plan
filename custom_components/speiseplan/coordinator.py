@@ -172,37 +172,45 @@ class SpeiseplanDataUpdateCoordinator:
         *,
         fetched_at: str,
     ) -> list[MealEntry]:
-        """Keep omitted past meals unless the current plan shows no order."""
+        """Restore past meals only before the first day still shown by Kitafino."""
         prior = self._owned_cached_snapshot(self.snapshot)
         if self.snapshot is None:
             prior = await self._async_load_owned_snapshot()
-        fetched_date = _fetch_date(fetched_at)
-        allowed_scopes = self._week_scopes(fetched_date)
-        today = fetched_date.weekday() if fetched_date is not None else 0
-        merged = {
-            _entry_identity(entry): _mark_entry_stale(entry)
-            for entry in (prior.entries if prior is not None else [])
-            if _entry_scope(entry) in allowed_scopes
-            and entry.week_kind == "current"
-            and WEEKDAYS.index(entry.weekday) < today
-            and entry.weekday not in plan.unordered_weekdays
-        }
-        fresh_entries = [self._stamp_fresh_owner(entry) for entry in plan.entries]
-        merged.update({_entry_identity(entry): entry for entry in fresh_entries})
+        plan_date = _plan_date_from_timestamp(fetched_at)
+        allowed_scopes = self._week_scopes(plan_date)
+        today = plan_date.weekday() if plan_date is not None else 0
+        merged = {}
+        listed_days = set(plan.unordered_weekdays)
+        for entry in plan.entries:
+            fresh = self._stamp_fresh_owner(entry)
+            if _entry_scope(fresh) not in allowed_scopes:
+                continue
+            merged[_entry_identity(fresh)] = fresh
+            if fresh.week_kind == "current":
+                listed_days.add(fresh.weekday)
+
+        # Kitafino can hide earlier days. Gaps within the displayed plan stay empty.
+        if prior is not None:
+            for weekday in WEEKDAYS[:today]:
+                if weekday in listed_days:
+                    break
+                cached = prior.current_meal(weekday, child_slug=self.child_slug)
+                if cached is not None and _entry_scope(cached) in allowed_scopes:
+                    merged[_entry_identity(cached)] = _mark_entry_stale(cached)
         return sorted(merged.values(), key=_entry_sort_key)
 
     def _week_scopes(
         self,
-        fetched_date: date | None,
+        plan_date: date | None,
     ) -> set[tuple[str, bool, int, int, str]]:
         """Return this owner's current and next ISO-week scopes at refresh time."""
-        if fetched_date is None:
+        if plan_date is None:
             return set()
         owner = self.child_slug or "shared"
         scopes = set()
         for week_kind, date_value in (
-            ("current", fetched_date),
-            ("next", fetched_date + timedelta(days=7)),
+            ("current", plan_date),
+            ("next", plan_date + timedelta(days=7)),
         ):
             iso_year, iso_week, _ = date_value.isocalendar()
             scopes.add((owner, self.shared_source, iso_year, iso_week, week_kind))
@@ -252,7 +260,7 @@ class SpeiseplanDataUpdateCoordinator:
                 parser_version=self.parser_version,
             )
 
-        allowed_scopes = self._week_scopes(_fetch_date(fetched_at))
+        allowed_scopes = self._week_scopes(_plan_date_from_timestamp(fetched_at))
         return MealPlanSnapshot(
             health=HealthStatus(
                 state="stale",
@@ -315,10 +323,17 @@ class SpeiseplanDataUpdateCoordinator:
         )
 
 
-def _fetch_date(fetched_at: str) -> date | None:
-    """Return the date in the refresh clock's local timezone."""
+def meal_plan_date(local_date: date) -> date:
+    """Use the upcoming Monday once the Monday-to-Friday meal week has ended."""
+    if local_date.weekday() >= len(WEEKDAYS):
+        return local_date + timedelta(days=7 - local_date.weekday())
+    return local_date
+
+
+def _plan_date_from_timestamp(fetched_at: str) -> date | None:
+    """Resolve the meal week using the refresh clock's local date."""
     try:
-        return datetime.fromisoformat(fetched_at).date()
+        return meal_plan_date(datetime.fromisoformat(fetched_at).date())
     except ValueError:
         return None
 

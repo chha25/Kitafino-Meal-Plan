@@ -4,7 +4,7 @@ Kitafino Meal Plan is a Home Assistant custom integration for showing Kitafino m
 
 ## Status
 
-Version `1.3.3` provides:
+Version `1.3.4` provides:
 
 - HACS custom repository installation
 - Home Assistant minimum version `2026.6.4`
@@ -13,6 +13,7 @@ Version `1.3.3` provides:
 - Native weekday image entities with 57 bundled meal photos, a standard fallback image, and a dashboard example
 - Reliable scheduled refresh at the configured Home Assistant local time
 - Immediate native entity updates after scheduled and manual refreshes
+- Weekday meal sensors and pictures that stay empty for gaps in the plan after refreshes and restarts
 - Rate-limited, privacy-safe success logging for operational visibility
 - Reauthentication, reconfiguration, and MQTT options
 - Legacy shared-source Current Week sensors remain compatible
@@ -41,7 +42,13 @@ Legacy shared entries retain:
 - `sensor.speiseplan_health`
 - `sensor.speiseplan_shared_current_{weekday}` where `{weekday}` is `monday`, `tuesday`, `wednesday`, `thursday`, or `friday`
 
-Meal sensor state is the sanitized meal text for that weekday. Home Assistant stores the latest successful plan per integration entry so it can be restored after a restart. After a successful refresh, previously known meals remain available with `stale: true` only for past days in the current ISO week that Kitafino omitted. A day shown without an order, or a missing order for today or a future day, becomes unavailable. Meals confirmed by the latest response have `stale: false`.
+Each weekday can have an order or stay empty. If Kitafino lists meals for Monday, Wednesday and Friday, the sensors and pictures for Tuesday and Thursday stay unavailable, even after a restart. Confirmed orders show the sanitized meal text and have `stale: false`.
+
+On Saturday and Sunday, refreshes use the week starting the upcoming Monday in Home Assistant local time. The integration checks numeric dates in Kitafino's weekday headings against the displayed week. Undated weekdays are assigned to that week.
+
+Home Assistant stores the latest successful plan per integration entry. Kitafino sometimes stops listing earlier days as the week progresses. After a successful refresh, only past meals from the same week before the first listed day can return with `stale: true`. A day shown without an order also counts as a listed day. Missing orders for today or a future day always clear the meal and picture. If a refresh fails, cached meals from the displayed week may appear as stale.
+
+The integration checks for cancellations at setup and on each scheduled or manual refresh. If you cancel after the daily refresh (default 06:00), run the `speiseplan.refresh` action that day. Once Kitafino stops showing the beginning of the week, the integration cannot tell which earlier orders were canceled.
 
 Meal sensor attributes are stable and non-secret:
 
